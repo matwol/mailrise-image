@@ -41,7 +41,7 @@ def main():
         raise SystemExit("usage: smoke.py IMAGE")
     if shutil.which("openssl") is None:
         raise SystemExit("openssl is required to run tests/smoke.py")
-    engine = os.environ.get("CONTAINER_ENGINE", "podman")
+    engine = os.environ.get("CONTAINER_ENGINE", "docker")
     subprocess.run(
         [
             engine, "run", "--rm", "--network", "none", "--entrypoint",

@@ -7,9 +7,10 @@ Apprise is restricted to 1.x because 2.x is incompatible with this revision.
 The image also patches Mailrise to return an SMTP authentication failure for
 incorrect credentials instead of leaving the client waiting.
 
-GitHub Actions rebuilds weekly with fresh Alpine packages and Python
-dependencies, tests SMTP STARTTLS, authentication, local notification routing,
-and Discord payload construction without contacting Discord. It fails on high
+GitHub Actions lints the Dockerfile, rebuilds weekly with fresh Alpine packages
+and Python dependencies, and tests SMTP STARTTLS, authentication, local
+notification routing, and Discord payload construction without contacting
+Discord. It fails on high
 or critical Trivy findings. Only passing builds on
 `main`, scheduled runs, and manual runs publish to
 `ghcr.io/matwol/mailrise-image`. Pull requests do not publish. Each build has a
