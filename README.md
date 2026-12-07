@@ -3,16 +3,17 @@
 This repository builds [Mailrise](https://github.com/YoRyan/mailrise), an SMTP
 gateway for [Apprise](https://github.com/caronc/apprise), including Discord
 support. The source revision and archive checksum are pinned in the Dockerfile.
-Apprise is restricted to 1.x because 2.x is incompatible with this revision.
-The image also patches Mailrise to return an SMTP authentication failure for
-incorrect credentials instead of leaving the client waiting.
+Apprise is restricted to 2.x. The image patches Mailrise for Apprise 2
+compatibility, notification error handling, and SMTP authentication failures.
+Apprise 2 changes some URL options and notification behavior; review its
+[breaking changes](https://github.com/caronc/apprise/releases/tag/v2.0.0)
+before upgrading an existing deployment.
 
 GitHub Actions lints the Dockerfile, rebuilds weekly with fresh Alpine packages
 and Python dependencies, and tests SMTP STARTTLS, authentication, local
-notification routing, and Discord payload construction without contacting
-Discord. It fails on high
-or critical Trivy findings. Only passing builds on
-`main`, scheduled runs, and manual runs publish to
+notification routing and failures, and Discord payloads and attachments
+without contacting Discord. It fails on high or critical Trivy findings.
+Only passing builds on `main`, scheduled runs, and manual runs publish to
 `ghcr.io/matwol/mailrise-image`. Pull requests do not publish. Each build has a
 unique `sha-<commit>-<run>-<attempt>` tag; `stable` points to the latest
 passing build.
@@ -21,6 +22,8 @@ Rebuilding does not update the pinned Mailrise source revision or the Alpine
 release series. Review and update those separately. Scheduled workflows can be
 disabled by GitHub after repository inactivity; monitor workflow and image
 freshness externally. A successful SMTP submission is not proof of delivery.
+When delivery partially succeeds, an SMTP retry can duplicate notifications
+that were already delivered.
 
 The GitHub package may need to be made public in its package settings after the
 first publish. The image runs as UID/GID `10001:10001`; its configuration and
