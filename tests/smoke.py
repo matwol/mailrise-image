@@ -46,9 +46,15 @@ def main():
     if shutil.which("openssl") is None:
         raise SystemExit("openssl is required to run tests/smoke.py")
     engine = os.environ.get("CONTAINER_ENGINE", "docker")
+    hardening = [
+        "--read-only",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,mode=1777",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+    ]
     subprocess.run(
         [
-            engine, "run", "--rm", "--network", "none", "--entrypoint",
+            engine, "run", "--rm", *hardening, "--network", "none", "--entrypoint",
             "/opt/mailrise/bin/python", sys.argv[1], "-c",
             """
 import asyncio
@@ -60,6 +66,16 @@ from unittest.mock import Mock, patch
 from apprise import Apprise
 from mailrise.router import AppriseNotification, EmailAttachment
 from mailrise.smtp import AppriseHandler, AppriseNotifyFailure, _apprise_notify
+
+assert os.statvfs("/").f_flag & os.ST_RDONLY
+tmp_flags = os.statvfs("/tmp").f_flag
+required_tmp_flags = os.ST_NOEXEC | os.ST_NOSUID | os.ST_NODEV
+assert not tmp_flags & os.ST_RDONLY
+assert tmp_flags & required_tmp_flags == required_tmp_flags
+with open("/proc/self/status", encoding="utf-8") as status_file:
+    status = dict(line.rstrip().split(":", 1) for line in status_file if ":" in line)
+assert int(status["CapEff"].strip(), 16) == 0
+assert status["NoNewPrivs"].strip() == "1"
 
 client = Apprise()
 assert client.add("discord://123456789012345678/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
@@ -164,7 +180,7 @@ configs:
                 encoding="utf-8",
             )
             process = subprocess.Popen(
-                [engine, "run", "--rm", "--network", "host", "-v",
+                [engine, "run", "--rm", *hardening, "--network", "host", "-v",
                  f"{directory}:/test:ro", sys.argv[1], "/test/mailrise.conf"],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             )
