@@ -34,6 +34,30 @@ belongs in this repository or image. Deployment, certificate issuance and
 renewal, image verification, rollback, and production monitoring are managed
 separately.
 
+## Hardened runtime
+
+The container engine must enforce runtime restrictions; the image cannot set
+them itself. For example, replace the configuration path below with an absolute
+path to a Mailrise configuration:
+
+```sh
+docker run --rm \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges \
+  --mount type=bind,src=/absolute/path/mailrise.conf,dst=/etc/mailrise.conf,readonly \
+  -p 127.0.0.1:8025:8025 \
+  ghcr.io/matwol/mailrise-image:stable
+```
+
+Mailrise needs writable `/tmp` for attachments; size the tmpfs and container
+memory limits for expected messages. Mount TLS certificates and secrets
+read-only as needed, and ensure UID/GID `10001:10001` can read them. Configure
+Mailrise to listen on the container interface, require SMTP authentication and
+TLS, and expose the port beyond localhost only to trusted clients.
+The smoke test runs with these restrictions and checks attachment handling.
+
 Local checks require Docker or Podman and the OpenSSL command-line tool
 (substitute `podman` for `docker` and set `CONTAINER_ENGINE=podman` for the
 smoke test):
