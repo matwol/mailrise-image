@@ -1,6 +1,7 @@
-FROM alpine:3.23 AS build
+FROM alpine:3.25 AS base
+# Package versions float within Alpine 3.25 for scheduled security rebuilds.
 
-# Package versions float within Alpine 3.23 for scheduled security rebuilds.
+FROM base AS build
 # hadolint ignore=DL3018
 RUN apk upgrade --no-cache && apk add --no-cache python3 py3-pip patch
 RUN python3 -m venv /opt/mailrise && /opt/mailrise/bin/pip install --no-cache-dir --upgrade pip setuptools
@@ -16,8 +17,7 @@ RUN echo "3eb147879b9a0b5c6e15cf38072dac1240a3485cce81ccc9c18e362c46a9e5b2  /tmp
     && /opt/mailrise/bin/pip check \
     && /opt/mailrise/bin/pip uninstall -y pip setuptools
 
-FROM alpine:3.23
-
+FROM base AS runtime
 # hadolint ignore=DL3018
 RUN apk upgrade --no-cache && apk add --no-cache python3 ca-certificates \
     && addgroup -S -g 10001 mailrise \
