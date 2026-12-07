@@ -1,9 +1,9 @@
 name: Build and publish image
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  #push:
+    #branches: [main]
+  #pull_request:
   schedule:
     - cron: '17 1 * * 6'
   workflow_dispatch:
