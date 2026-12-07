@@ -5,6 +5,7 @@ gateway for [Apprise](https://github.com/caronc/apprise), including Discord
 support. The source revision and archive checksum are pinned in the Dockerfile.
 Apprise is restricted to 2.x. The image patches Mailrise for Apprise 2
 compatibility, notification error handling, and SMTP authentication failures.
+It also removes Mailrise's deprecated universal wheel setting at build time.
 Apprise 2 changes some URL options and notification behavior; review its
 [breaking changes](https://github.com/caronc/apprise/releases/tag/v2.0.0)
 before upgrading an existing deployment.
