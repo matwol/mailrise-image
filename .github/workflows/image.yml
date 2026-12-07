@@ -1,56 +1,195 @@
-name: Build and publish image
+name: Image validation and publication
 
 on:
-  #push:
-    #branches: [main]
-  #pull_request:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
   schedule:
-    - cron: '17 1 * * 6'
+    # Sunday 00:17 UTC, leaving time for image validation and publication.
+    - cron: '17 0 * * 0'
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: image-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  image:
+  validate:
+    name: Validate image
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
-      packages: write
+    env:
+      LOCAL_IMAGE: mailrise-ci:${{ github.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Lint Dockerfile
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
-      - name: Build image with fresh base and dependencies
-        run: docker build --pull --no-cache --tag "mailrise-ci:${GITHUB_SHA}" .
+      - name: Build image with fresh packages and dependencies
+        run: docker build --pull --no-cache --build-arg "VCS_REF=${GITHUB_SHA}" --tag "$LOCAL_IMAGE" .
       - name: Test SMTP TLS, authentication and notification routing
-        run: python3 tests/smoke.py "mailrise-ci:${GITHUB_SHA}"
-      - name: Scan image
+        run: python3 tests/smoke.py "$LOCAL_IMAGE"
+      - name: Scan image for high and critical vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: mailrise-ci:${{ github.sha }}
+          image-ref: ${{ env.LOCAL_IMAGE }}
           format: table
           exit-code: '1'
           severity: HIGH,CRITICAL
+      - name: Scan container configuration
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          format: table
+          exit-code: '1'
+          severity: HIGH,CRITICAL
+      - name: Generate CycloneDX SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          format: cyclonedx
+          output: sbom.cdx.json
+          exit-code: '0'
+      - name: Save validated image
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        run: |
+          docker save --output image.tar "$LOCAL_IMAGE"
+          sha256sum image.tar > image.tar.sha256
+      - name: Upload validated image and SBOM
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: validated-image
+          path: |
+            image.tar
+            image.tar.sha256
+            sbom.cdx.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: Publish image and attestations
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/matwol/mailrise-image
+      TAG: sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Download validated image
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: validated-image
+      - name: Verify and load validated image
+        run: |
+          sha256sum --check image.tar.sha256
+          docker load --input image.tar
       - name: Log in to GHCR
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0 v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish tested image
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        env:
-          IMAGE: ghcr.io/matwol/mailrise-image
+      - name: Push uniquely tagged image
+        id: push
         run: |
-          docker tag "mailrise-ci:${GITHUB_SHA}" "${IMAGE}:sha-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          docker push "${IMAGE}:sha-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          docker tag "mailrise-ci:${GITHUB_SHA}" "${IMAGE}:stable"
-          docker push "${IMAGE}:stable"
+          docker tag "mailrise-ci:${GITHUB_SHA}" "$IMAGE:$TAG"
+          docker push "$IMAGE:$TAG" 2>&1 | tee push.log
+          DIGEST="$(awk '{ for (i = 1; i <= NF; i++) if ($i == "digest:") print $(i + 1) }' push.log | tail -n 1)"
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Could not determine the pushed image digest" >&2
+            cat push.log >&2
+            exit 1
+          fi
+          printf 'digest=%s\n' "$DIGEST" >> "$GITHUB_OUTPUT"
+          printf 'Published image digest: %s@%s\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          docker tag "$IMAGE:$TAG" "$IMAGE:stable"
+          docker push "$IMAGE:stable"
+      - name: Attest image build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Attest image SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: sbom.cdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+  publish-scan-results:
+    name: Publish Trivy SARIF
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Check out source configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download validated image
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: validated-image
+      - name: Verify and load validated image
+        run: |
+          sha256sum --check image.tar.sha256
+          docker load --input image.tar
+      - name: Scan image for GitHub code scanning
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: mailrise-ci:${{ github.sha }}
+          format: sarif
+          output: trivy-results.sarif
+          exit-code: '0'
+          severity: HIGH,CRITICAL
+      - name: Upload Trivy SARIF
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy-image
+      - name: Scan configuration for GitHub code scanning
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          format: sarif
+          output: trivy-config.sarif
+          exit-code: '0'
+          severity: HIGH,CRITICAL
+      - name: Upload Trivy configuration SARIF
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config

@@ -1,4 +1,5 @@
-.git
-.github
-tests
-__pycache__
+**
+!Dockerfile
+!requirements.txt
+!patches/
+!patches/*.patch
