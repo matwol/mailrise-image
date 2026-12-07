@@ -29,8 +29,9 @@ belongs in this repository or image. Deployment, certificate issuance and
 renewal, image verification, rollback, and production monitoring are managed
 separately.
 
-Local checks (substitute `podman` for `docker` and set
-`CONTAINER_ENGINE=podman` for the smoke test):
+Local checks require Docker or Podman and the OpenSSL command-line tool
+(substitute `podman` for `docker` and set `CONTAINER_ENGINE=podman` for the
+smoke test):
 
 ```sh
 docker build --pull --no-cache -t mailrise:test .

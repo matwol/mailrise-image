@@ -2,6 +2,7 @@
 import json
 import os
 import queue
+import shutil
 import smtplib
 import socket
 import ssl
@@ -38,7 +39,9 @@ def unused_port():
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("usage: smoke.py IMAGE")
-    engine = os.environ.get("CONTAINER_ENGINE", "docker")
+    if shutil.which("openssl") is None:
+        raise SystemExit("openssl is required to run tests/smoke.py")
+    engine = os.environ.get("CONTAINER_ENGINE", "podman")
     subprocess.run(
         [
             engine, "run", "--rm", "--network", "none", "--entrypoint",
