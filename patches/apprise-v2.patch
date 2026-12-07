@@ -1,0 +1,55 @@
+--- a/src/mailrise/router.py
++++ b/src/mailrise/router.py
+@@ -22,7 +22,6 @@
+         NotifyType.WARNING: '#99972e',
+         NotifyType.FAILURE: '#993a2e'
+     },
+-    theme=None,
+     default_extension='.png',
+     image_url_mask='https://raw.githubusercontent.com/YoRyan/mailrise/main/'
+                    'src/mailrise/asset/mailrise-{TYPE}-{XY}{EXTENSION}',
+--- a/src/mailrise/smtp.py
++++ b/src/mailrise/smtp.py
+@@ -90,7 +90,13 @@
+             *(_apprise_notify(self.config, data) for data in to_send),
+             return_exceptions=True
+         )
+-        if any(isinstance(result, AppriseNotifyFailure) for result in results):
++        for result in results:
++            if isinstance(result, BaseException) and not isinstance(result, AppriseNotifyFailure):
++                self.config.logger.error(
++                    'Unexpected notification error',
++                    exc_info=(type(result), result, result.__traceback__)
++                )
++        if any(isinstance(result, BaseException) for result in results):
+             self.config.logger.warning('Notification failed: %s', _logmessage(notification))
+             return '450 failed to send notification'
+ 
+@@ -175,17 +181,18 @@
+     ap_instance = apprise.Apprise(ap_config)
+ 
+     attach_base = [_AttachMailrise(config, attach) for attach in data.attachments]
+-    success = await ap_instance.async_notify(
+-        title=data.title,
+-        body=data.body,
+-        body_format=data.body_format,
+-        notify_type=data.notify_type,
+-        attach=attach_base
+-    )
+-    # NOTE: This should probably be called by Apprise itself, but it isn't?
+-    for base in attach_base:
+-        base.invalidate()
++    try:
++        success = await ap_instance.async_notify(
++            title=data.title,
++            body=data.body,
++            body_format=data.body_format,
++            notify_type=data.notify_type,
++            attach=attach_base
++        )
++    finally:
++        for base in attach_base:
++            base.invalidate()
+     if not success:
+         raise AppriseNotifyFailure
+ 
