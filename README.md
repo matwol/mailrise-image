@@ -1,94 +1,92 @@
 # Mailrise image
 
-This repository builds [Mailrise](https://github.com/YoRyan/mailrise), an SMTP
-gateway for [Apprise](https://github.com/caronc/apprise), including Discord
-support. The build downloads Mailrise source at a fixed commit and verifies its
-SHA-256 archive checksum before applying the repository's compatibility and
-error-handling patches. The upstream source is MIT-licensed; its license is
-included in the image at `/usr/share/licenses/mailrise/LICENSE.txt`. The
-repository does not assign a new license to its original packaging and test
-files; see the scope note in [LICENSE](./LICENSE).
+This image runs [Mailrise](https://github.com/YoRyan/mailrise), an SMTP gateway
+for [Apprise](https://github.com/caronc/apprise) notifications, including
+Discord. The build downloads Mailrise at a fixed commit, checks the archive's
+SHA-256 checksum, and applies local compatibility and error-handling patches.
 
-Apprise is restricted to 2.x and tracked in `requirements.txt`. Apprise 2
-changes some URL options and notification behavior; review its
+Mailrise is MIT-licensed. Its license is included in the image at
+`/usr/share/licenses/mailrise/LICENSE.txt`. See [LICENSE](./LICENSE) for the
+scope of this repository's packaging and test files.
+
+The image uses Apprise 2.x, as specified in `requirements.txt`. Apprise 2
+changes some URL options and notification behavior, so check its
 [breaking changes](https://github.com/caronc/apprise/releases/tag/v2.0.0)
-before upgrading an existing deployment. Other Python runtime dependencies
-come from the dependency metadata of the pinned Mailrise source archive.
+before upgrading. Other Python dependencies come from Mailrise's dependency
+metadata.
 
 ## Builds and image tags
 
-Pull requests targeting `main` and pushes to `main` build the image, lint the
-Dockerfile, run the SMTP smoke tests, scan for high and critical vulnerabilities,
-and scan the container configuration. Weekly scheduled and manual runs are
-preserved. Only successful runs on `main` publish; pull requests and manual
-runs against other refs cannot publish or access GHCR write credentials.
+CI builds and tests `linux/amd64` and `linux/arm64` images on native runners.
+It lints the Dockerfile, runs SMTP smoke tests, and scans the images and
+container configuration. Builds run on pushes, pull requests to `main`, a
+weekly schedule, and manual dispatch.
 
-The publishing job downloads and verifies the checksum of the exact image
-archive that passed validation; it does not rebuild the image. Each publish
-creates a unique `sha-<commit>-<run>-<attempt>` tag and updates `stable`.
-These tags identify builds but are not protected from overwrites by the
-workflow; the published image digest is the immutable identifier.
-Images are currently built for the GitHub-hosted runner's native
-`linux/amd64` platform; no additional architectures are advertised.
+Only successful runs on `main` can publish. Pull requests and manual runs on
+other refs cannot publish or access GHCR write credentials. Both architectures
+must pass validation. The publishing job checks the image archive checksums and
+publishes those images without rebuilding them.
 
-Alpine 3.25 is pinned to its verified multi-platform manifest digest. Dependabot
-checks the digest weekly, while `apk upgrade` and the scheduled build keep
-Alpine packages current. This separates base-image root filesystem updates
-(Dependabot PRs) from package security updates (scheduled rebuilds). The
-Mailrise source revision remains fixed until deliberately reviewed and updated.
-The Apprise range is updated through Dependabot; dependencies declared only in
-the upstream Mailrise source archive are not independently described by a
-local lockfile. They are resolved on each fresh build and covered by the image
-vulnerability scan. The upstream archive itself is SHA-256 verified; Python
-package downloads are not installed with `pip --require-hashes`, because the
-complete transitive dependency set is declared by that upstream source and is
-not maintained here as a hash-locked file. This favors fresh security updates
-over byte-for-byte dependency reproducibility.
+Each publish updates `stable` and creates a
+`sha-<commit>-<run>-<attempt>` tag. The workflow does not protect tags from
+being overwritten; use the multi-platform digest for an immutable reference.
+Docker and Podman select the matching architecture automatically.
+
+Alpine version is pinned by its multi-platform manifest digest. Dependabot checks
+that digest weekly; `apk upgrade` and the scheduled builds update packages in
+between. The Mailrise source stays at a fixed revision until deliberately
+updated, while Dependabot tracks the Apprise version range.
+
+Python dependencies declared only by upstream Mailrise are not in a local
+lockfile. Each fresh build resolves them again and the resulting image is
+scanned for vulnerabilities. The Mailrise archive has a verified SHA-256
+checksum, but Python packages are not installed with `pip --require-hashes`:
+the full transitive dependency set is not maintained here as a hash-locked
+file. This allows fresh dependency updates but means builds are not
+byte-for-byte reproducible.
 
 ## Image security and verification
 
-High and critical Trivy image vulnerabilities and high and critical container
-configuration findings fail image validation. Dependency Review blocks
-dependency changes introducing moderate or worse known vulnerabilities.
-Zizmor fails on medium-or-higher severity findings with medium-or-higher
-confidence on pull requests and default-branch runs;
-OpenSSF Scorecard runs on default-branch pushes and weekly. Trivy and Scorecard
-publish SARIF results to GitHub code scanning where available.
-On trusted runs, Trivy is rerun against the same validated image archive in a
-separate job solely to upload image and configuration SARIF; that job alone has
-code-scanning write permission.
+Trivy fails validation on high or critical image vulnerabilities and container
+configuration findings. Dependency Review blocks changes that introduce known
+vulnerabilities of moderate severity or higher. Zizmor checks pull requests and
+default-branch runs, failing on findings with medium-or-higher severity and
+confidence. OpenSSF Scorecard runs on default-branch pushes and weekly.
 
-The trusted publication job produces GitHub build-provenance and CycloneDX SBOM
-attestations for the immutable image digest, using GitHub's short-lived
-attestation signing. The SBOM is generated from the validated image and is
-available in the registry-backed attestation. No separate Cosign signing key
-is used. The workflow does not claim a SLSA conformance level.
+Trivy and Scorecard upload SARIF to GitHub code scanning where available. On
+trusted runs, a separate job rescans each validated image and the configuration
+for SARIF upload. Only that job has code-scanning write permission.
+
+The publication job creates a GitHub provenance attestation for the
+multi-platform digest and a CycloneDX SBOM attestation for each platform digest.
+Each SBOM comes from the corresponding validated image. Attestations are stored
+in the registry and use GitHub's short-lived signing; there is no separate
+Cosign key. The workflow does not claim a SLSA conformance level.
 
 To verify provenance for a published image with GitHub CLI:
 
 ```sh
-docker pull ghcr.io/matwol/mailrise-image:stable
 gh attestation verify \
   oci://ghcr.io/matwol/mailrise-image:stable \
   -R matwol/mailrise-image
 ```
 
-The command verifies the digest referenced by the tag. For reproducible
-deployment and rollback, resolve a tag to its digest and deploy that reference:
+This verifies the digest referenced by the tag. To deploy or roll back to an
+immutable image, look up the digest and use it instead of the tag:
 
 ```sh
-docker pull ghcr.io/matwol/mailrise-image:stable
-docker image inspect ghcr.io/matwol/mailrise-image:stable \
-  --format='{{index .RepoDigests 0}}'
+docker buildx imagetools inspect ghcr.io/matwol/mailrise-image:stable
 ```
 
-The immutable digest is also shown in the publication workflow summary. Verify
-the SBOM for the image reference with the CycloneDX predicate type
-`https://cyclonedx.org/bom`:
+The publication workflow summary also shows the multi-platform digest. To
+verify the ARM64 SBOM, get its platform digest from the manifest list:
 
 ```sh
+IMAGE=ghcr.io/matwol/mailrise-image
+ARM64_DIGEST="$(docker buildx imagetools inspect --raw "$IMAGE:stable" |
+  jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest')"
 gh attestation verify \
-  oci://ghcr.io/matwol/mailrise-image:stable \
+  "oci://$IMAGE@$ARM64_DIGEST" \
   -R matwol/mailrise-image \
   --predicate-type https://cyclonedx.org/bom \
   --format json
@@ -96,10 +94,11 @@ gh attestation verify \
 
 ## Runtime
 
-The image runs as UID/GID `10001:10001`; its configuration and mounted secrets
-must be readable by that user. Mailrise needs writable `/tmp` for attachments.
-For example, replace the configuration path below with an absolute path to a
-Mailrise configuration:
+The image runs as UID/GID `10001:10001`. Make the configuration and mounted
+secrets readable by that user. Mailrise also needs a writable `/tmp` for
+attachments.
+
+Replace the configuration path in this example with an absolute path:
 
 ```sh
 docker run --rm \
@@ -112,12 +111,12 @@ docker run --rm \
   ghcr.io/matwol/mailrise-image:stable
 ```
 
-Size the tmpfs and container memory limits for expected messages. Mount TLS
-certificates and secrets read-only as needed, and ensure UID/GID `10001:10001`
-can read them. Configure Mailrise to listen on the container interface, require
-SMTP authentication and TLS, and expose the port beyond localhost only to
-trusted clients. Do not put a Discord webhook, SMTP password, TLS key or
-Cloudflare token in this repository or image.
+Size the tmpfs and memory limits for the messages you expect. Mount TLS
+certificates and secrets read-only. Configure Mailrise to listen on the
+container interface and require SMTP authentication and TLS. If you expose the
+port beyond localhost, restrict access to trusted clients. Keep Discord
+webhooks, SMTP passwords, TLS keys and Cloudflare tokens out of the repository
+and image.
 
 Local checks require Docker or Podman and the OpenSSL command-line tool
 (substitute `podman` for `docker` and set `CONTAINER_ENGINE=podman`):
@@ -128,14 +127,14 @@ python3 tests/smoke.py mailrise:test
 trivy image --severity HIGH,CRITICAL --exit-code 1 mailrise:test
 ```
 
-The smoke test also runs the container with a read-only root filesystem, no
-capabilities, `no-new-privileges`, and a restricted temporary filesystem.
-A successful SMTP submission is not proof of notification delivery. When
-delivery partially succeeds, an SMTP retry can duplicate notifications that
+The smoke test runs the container with a read-only root filesystem, no
+capabilities, `no-new-privileges` and a restricted temporary filesystem.
+A successful SMTP submission does not guarantee notification delivery. If
+delivery only partly succeeds, an SMTP retry can duplicate notifications that
 were already delivered.
 
-Only the latest `stable` image is maintained; older unique tags identify their
-builds and can be used for rollback while they remain available, but are not
-separately supported.
-Security reports and contribution guidance are in [SECURITY.md](./SECURITY.md)
-and [CONTRIBUTING.md](./CONTRIBUTING.md).
+Only the latest `stable` image is maintained. Older unique tags can be used for
+rollback while available, but are not separately supported.
+
+See [SECURITY.md](./SECURITY.md) for security reports and
+[CONTRIBUTING.md](./CONTRIBUTING.md) for contribution guidance.
