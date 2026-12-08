@@ -18,8 +18,16 @@ concurrency:
 
 jobs:
   validate:
-    name: Validate image
-    runs-on: ubuntu-latest
+    name: Validate image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -31,9 +39,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Lint Dockerfile
+        if: matrix.arch == 'amd64'
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
       - name: Build image with fresh packages and dependencies
-        run: docker build --pull --no-cache --build-arg "VCS_REF=${GITHUB_SHA}" --tag "$LOCAL_IMAGE" .
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker build --pull --no-cache --build-arg "VCS_REF=${GITHUB_SHA}" --tag "$LOCAL_IMAGE" .
+          test "$(docker image inspect "$LOCAL_IMAGE" --format '{{.Os}}/{{.Architecture}}')" = "linux/$ARCH"
       - name: Test SMTP TLS, authentication and notification routing
         run: python3 tests/smoke.py "$LOCAL_IMAGE"
       - name: Scan image for high and critical vulnerabilities
@@ -71,7 +84,7 @@ jobs:
           (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: validated-image
+          name: validated-image-${{ matrix.arch }}
           path: |
             image.tar
             image.tar.sha256
@@ -79,6 +92,23 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+
+  validation-gate:
+    name: Validate image
+    if: always()
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require all architecture validations to succeed
+        env:
+          VALIDATION_RESULT: ${{ needs.validate.result }}
+        run: |
+          if [ "$VALIDATION_RESULT" != success ]; then
+            echo "Image validation did not succeed: $VALIDATION_RESULT" >&2
+            exit 1
+          fi
 
   publish:
     name: Publish image and attestations
@@ -97,58 +127,102 @@ jobs:
       IMAGE: ghcr.io/matwol/mailrise-image
       TAG: sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - name: Download validated image
+      - name: Download validated AMD64 image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: validated-image
-      - name: Verify and load validated image
+          name: validated-image-amd64
+          path: amd64
+      - name: Download validated ARM64 image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: validated-image-arm64
+          path: arm64
+      - name: Verify validated images
         run: |
-          sha256sum --check image.tar.sha256
-          docker load --input image.tar
+          for arch in amd64 arm64; do
+            (cd "$arch" && sha256sum --check image.tar.sha256)
+          done
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push uniquely tagged image
+      - name: Push validated platform images
         id: push
         run: |
-          docker tag "mailrise-ci:${GITHUB_SHA}" "$IMAGE:$TAG"
-          docker push "$IMAGE:$TAG" 2>&1 | tee push.log
-          DIGEST="$(awk '{ for (i = 1; i <= NF; i++) if ($i == "digest:") print $(i + 1) }' push.log | tail -n 1)"
-          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "Could not determine the pushed image digest" >&2
-            cat push.log >&2
-            exit 1
-          fi
-          printf 'digest=%s\n' "$DIGEST" >> "$GITHUB_OUTPUT"
-          printf 'Published image digest: %s@%s\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
-          docker tag "$IMAGE:$TAG" "$IMAGE:stable"
-          docker push "$IMAGE:stable"
+          set -o pipefail
+          for arch in amd64 arm64; do
+            docker load --input "$arch/image.tar"
+            test "$(docker image inspect "mailrise-ci:${GITHUB_SHA}" --format '{{.Os}}/{{.Architecture}}')" = "linux/$arch"
+            docker tag "mailrise-ci:${GITHUB_SHA}" "$IMAGE:$TAG-$arch"
+            docker push "$IMAGE:$TAG-$arch" 2>&1 | tee "$arch/push.log"
+            digest="$(awk '{ for (i = 1; i <= NF; i++) if ($i == "digest:") print $(i + 1) }' "$arch/push.log" | tail -n 1)"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "Could not determine the pushed $arch image digest" >&2
+              exit 1
+            fi
+            printf '%s=%s\n' "$arch" "$digest" >> "$GITHUB_OUTPUT"
+          done
+      - name: Create multi-platform image
+        id: index
+        env:
+          AMD64_DIGEST: ${{ steps.push.outputs.amd64 }}
+          ARM64_DIGEST: ${{ steps.push.outputs.arm64 }}
+        run: |
+          docker buildx imagetools create --tag "$IMAGE:$TAG" --metadata-file index.json \
+            "$IMAGE@$AMD64_DIGEST" "$IMAGE@$ARM64_DIGEST"
+          digest="$(jq -er '."containerimage.descriptor".digest | select(test("^sha256:[0-9a-f]{64}$"))' index.json)"
+          docker buildx imagetools inspect --raw "$IMAGE@$digest" | jq -e \
+            --arg amd64 "$AMD64_DIGEST" --arg arm64 "$ARM64_DIGEST" \
+            '(.manifests | length == 2) and
+             any(.manifests[]; .digest == $amd64 and .platform.os == "linux" and .platform.architecture == "amd64") and
+             any(.manifests[]; .digest == $arm64 and .platform.os == "linux" and .platform.architecture == "arm64")' > /dev/null
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Published multi-platform image digest: %s@%s\n' "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
       - name: Attest image build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-digest: ${{ steps.index.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
-      - name: Attest image SBOM
+      - name: Attest AMD64 image SBOM
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          sbom-path: sbom.cdx.json
+          subject-digest: ${{ steps.push.outputs.amd64 }}
+          sbom-path: amd64/sbom.cdx.json
           push-to-registry: true
           create-storage-record: false
+      - name: Attest ARM64 image SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.arm64 }}
+          sbom-path: arm64/sbom.cdx.json
+          push-to-registry: true
+          create-storage-record: false
+      - name: Update stable tag
+        env:
+          INDEX_DIGEST: ${{ steps.index.outputs.digest }}
+        run: docker buildx imagetools create --tag "$IMAGE:stable" "$IMAGE@$INDEX_DIGEST"
 
   publish-scan-results:
-    name: Publish Trivy SARIF
+    name: Publish Trivy SARIF (${{ matrix.arch }})
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     needs: validate
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -161,7 +235,7 @@ jobs:
       - name: Download validated image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: validated-image
+          name: validated-image-${{ matrix.arch }}
       - name: Verify and load validated image
         run: |
           sha256sum --check image.tar.sha256
@@ -178,8 +252,9 @@ jobs:
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-results.sarif
-          category: trivy-image
+          category: trivy-image-${{ matrix.arch }}
       - name: Scan configuration for GitHub code scanning
+        if: matrix.arch == 'amd64'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: config
@@ -189,6 +264,7 @@ jobs:
           exit-code: '0'
           severity: HIGH,CRITICAL
       - name: Upload Trivy configuration SARIF
+        if: matrix.arch == 'amd64'
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-config.sarif
