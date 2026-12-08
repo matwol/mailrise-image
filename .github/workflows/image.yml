@@ -93,6 +93,23 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  validation-gate:
+    name: Validate image
+    if: always()
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require all architecture validations to succeed
+        env:
+          VALIDATION_RESULT: ${{ needs.validate.result }}
+        run: |
+          if [ "$VALIDATION_RESULT" != success ]; then
+            echo "Image validation did not succeed: $VALIDATION_RESULT" >&2
+            exit 1
+          fi
+
   publish:
     name: Publish image and attestations
     if: >-

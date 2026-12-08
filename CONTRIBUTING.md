@@ -28,3 +28,27 @@ For code or workflow changes:
 Pull requests targeting `main` are checked by the image validation,
 dependency-review and workflow-security workflows. Since this is a
 single-maintainer project, independent review is not guaranteed.
+
+The `Validate image` required check is a stable gate: it succeeds only after
+both architecture validation jobs succeed. Keep this name and its dependency
+on the full validation matrix when changing the workflow.
+
+If a pull request is waiting for a required check, compare its check runs with
+the base branch's active rulesets:
+
+```sh
+python3 tests/check_required_checks.py <pull-request-number>
+```
+
+The diagnostic uses the public GitHub API and exits nonzero for missing,
+unfinished or failing checks. It checks active rulesets and check runs, not
+legacy branch protection or commit statuses. Run it after workflows have been
+created, and inspect the pull request for other merge requirements. If a
+required check was renamed, restore its stable name or update the GitHub
+ruleset to require the replacement checks; do not remove validation coverage.
+
+Run the diagnostic's tests with:
+
+```sh
+python3 -m unittest discover -s tests -p 'test_required_checks.py'
+```
