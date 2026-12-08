@@ -6,7 +6,7 @@ private process in [SECURITY.md](./SECURITY.md) instead of a public issue.
 For code or workflow changes:
 
 1. Keep changes focused and preserve the current image tags, runtime behavior
-   and supported architecture.
+   and supported architectures (`linux/amd64` and `linux/arm64`).
 2. Pin external GitHub Actions to full commit SHAs and include the corresponding
    release version in a comment.
 3. Keep the build free of long-lived credentials and do not put secrets in
@@ -19,8 +19,9 @@ For code or workflow changes:
    trivy image --severity HIGH,CRITICAL --exit-code 1 mailrise:test
    ```
 
-   Podman can be used by substituting `podman` for `docker` and setting
-   `CONTAINER_ENGINE=podman` for the smoke test. The tests require OpenSSL.
+   Run these checks on both architectures when possible; CI validates each on a
+   native runner. Podman can be used by substituting `podman` for `docker` and
+   setting `CONTAINER_ENGINE=podman` for the smoke test. The tests require OpenSSL.
 5. Explain any security finding that must be accepted temporarily; do not add
    broad scanner exceptions or automatic dependency merging.
 
