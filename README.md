@@ -48,10 +48,21 @@ byte-for-byte reproducible.
 ## Image security and verification
 
 Trivy fails validation on high or critical image vulnerabilities and container
-configuration findings. Dependency Review blocks changes that introduce known
-vulnerabilities of moderate severity or higher. Zizmor checks pull requests and
-default-branch runs, failing on findings with medium-or-higher severity and
-confidence. OpenSSF Scorecard runs on default-branch pushes and weekly.
+configuration findings, except for the time-limited, package-specific image
+vulnerability exceptions in [`.trivyignore.yaml`](./.trivyignore.yaml). An
+unfiltered image scan is also reported in the validation job logs. Dependency
+Review blocks changes that introduce known vulnerabilities of moderate severity
+or higher. Zizmor checks pull requests and default-branch runs, failing on
+findings with medium-or-higher severity and confidence. OpenSSF Scorecard runs
+on default-branch pushes and weekly.
+
+The ARM64 BusyBox and SQLite exceptions expire at 00:00 UTC on December 26,
+2026. On December 19, 2026, the published ARM64 image contained the same
+affected package versions. The reported BusyBox issue involves FTP download
+resumption; the SQLite issue involves the command-line `.recover` operation.
+Applicability to a deployment has not been ruled out. The maintainer must
+reassess the risk by expiry and remove the exceptions when Alpine publishes
+fixes.
 
 Trivy and Scorecard upload SARIF to GitHub code scanning where available. On
 trusted runs, a separate job rescans each validated image and the configuration

@@ -1,0 +1,14 @@
+vulnerabilities:
+  - id: CVE-2026-124747
+    purls:
+      - pkg:apk/alpine/busybox@1.38.0-r9?arch=aarch64
+      - pkg:apk/alpine/busybox-binsh@1.38.0-r9?arch=aarch64
+      - pkg:apk/alpine/ssl_client@1.38.0-r9?arch=aarch64
+    expired_at: 2026-12-26
+    statement: Temporary risk acceptance while awaiting Alpine ARM64 package fixes.
+
+  - id: CVE-2026-119586
+    purls:
+      - pkg:apk/alpine/sqlite-libs@3.54.1-r0?arch=aarch64
+    expired_at: 2026-12-26
+    statement: Temporary risk acceptance while awaiting Alpine ARM64 package fixes.
