@@ -1,0 +1,24 @@
+services:
+  mailrise:
+    image: ${MAILRISE_IMAGE:-ghcr.io/matwol/mailrise-image:stable}
+    command: ["/config/mailrise.conf"]
+    user: "10001:10001"
+    ports:
+      - "127.0.0.1:8025:8025"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 1.0
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    volumes:
+      - ./secrets:/config:ro,Z
+      - ./ready.py:/ready.py:ro,Z
+    healthcheck:
+      test: ["CMD", "python", "/ready.py"]
+      interval: 30s
+      timeout: 8s
+      start_period: 15s
+      retries: 3

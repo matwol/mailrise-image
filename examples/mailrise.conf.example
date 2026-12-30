@@ -1,0 +1,15 @@
+listen:
+  host: 0.0.0.0
+  port: 8025
+tls:
+  mode: starttlsrequire
+  certfile: /config/cert.pem
+  keyfile: /config/key.pem
+smtp:
+  auth:
+    basic:
+      alerts: 'REPLACE_WITH_RANDOM_PASSWORD'
+configs:
+  alerts:
+    urls:
+      - 'discord://WEBHOOK_ID/WEBHOOK_TOKEN'

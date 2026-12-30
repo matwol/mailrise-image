@@ -103,6 +103,9 @@ gh attestation verify \
 
 ## Runtime
 
+See the [Compose deployment](examples/README.md) for a [service definition](examples/compose.yaml),
+[Mailrise configuration](examples/mailrise.conf.example) and optional SMTP readiness check.
+
 The image runs as UID/GID `10001:10001`. Make the configuration and mounted
 secrets readable by that user. Mailrise also needs a writable `/tmp` for
 attachments.
