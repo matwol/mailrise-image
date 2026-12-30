@@ -129,6 +129,28 @@ port beyond localhost, restrict access to trusted clients. Keep Discord
 webhooks, SMTP passwords, TLS keys and Cloudflare tokens out of the repository
 and image.
 
+### Delivery and logs
+
+The built-in YAML router now returns SMTP 550 at `RCPT TO` for addresses
+that match no configured destination. Previously it silently skipped them.
+Wildcard patterns and notification suffixes still work. If the client
+continues with `DATA`, Mailrise delivers to the accepted recipients only.
+Custom routers can still use the full message to decide where to send it.
+
+Mailrise returns 554 for malformed MIME such as a multipart message with
+no boundary. A routing or notification failure returns 450. Delivery can
+succeed at one destination before another fails. Retrying the whole message
+can duplicate notifications at destinations that already received it.
+Even a successful SMTP reply cannot guarantee downstream delivery.
+
+By default, delivery warnings include error categories, recipient counts
+and message sizes in bytes. Use `-v` for routine message counts and sizes.
+Both modes suppress dependency logs because they can contain SMTP addresses
+and webhook URLs. Treat `-vv` debug output as sensitive. Custom Python routers
+and authenticators are responsible for their own logging.
+
+### Local checks
+
 Local checks require Docker or Podman and the OpenSSL command-line tool
 (substitute `podman` for `docker` and set `CONTAINER_ENGINE=podman`):
 
@@ -140,9 +162,6 @@ trivy image --severity HIGH,CRITICAL --exit-code 1 mailrise:test
 
 The smoke test runs the container with a read-only root filesystem, no
 capabilities, `no-new-privileges` and a restricted temporary filesystem.
-A successful SMTP submission does not guarantee notification delivery. If
-delivery only partly succeeds, an SMTP retry can duplicate notifications that
-were already delivered.
 
 Only the latest `stable` image is maintained. Older unique tags can be used for
 rollback while available, but are not separately supported.

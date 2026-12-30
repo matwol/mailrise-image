@@ -10,6 +10,7 @@ ADD https://github.com/YoRyan/mailrise/archive/60d485e2ae22ae09ddeac25565c48e345
 COPY requirements.txt /tmp/requirements.txt
 COPY patches/auth-failure.patch /tmp/auth-failure.patch
 COPY patches/apprise-v2.patch /tmp/apprise-v2.patch
+COPY patches/delivery-privacy.patch /tmp/delivery-privacy.patch
 COPY patches/wheel-config.patch /tmp/wheel-config.patch
 RUN echo "3eb147879b9a0b5c6e15cf38072dac1240a3485cce81ccc9c18e362c46a9e5b2  /tmp/mailrise.tar.gz" > /tmp/mailrise.sha256 \
     && sha256sum -c /tmp/mailrise.sha256 \
@@ -17,6 +18,7 @@ RUN echo "3eb147879b9a0b5c6e15cf38072dac1240a3485cce81ccc9c18e362c46a9e5b2  /tmp
     && tar -xzf /tmp/mailrise.tar.gz -C /tmp/mailrise-src --strip-components=1 \
     && patch -d /tmp/mailrise-src -p1 < /tmp/auth-failure.patch \
     && patch -d /tmp/mailrise-src -p1 < /tmp/apprise-v2.patch \
+    && patch -d /tmp/mailrise-src -p1 < /tmp/delivery-privacy.patch \
     && patch -d /tmp/mailrise-src -p1 < /tmp/wheel-config.patch \
     && SETUPTOOLS_SCM_PRETEND_VERSION_FOR_MAILRISE=1.4.0.dev1 /opt/mailrise/bin/pip install --no-cache-dir --requirement /tmp/requirements.txt /tmp/mailrise-src \
     && /opt/mailrise/bin/pip check \
