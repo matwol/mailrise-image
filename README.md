@@ -34,18 +34,21 @@ land between the check and the registry update. Use the multi-platform digest
 for an immutable reference.
 Docker and Podman select the matching architecture automatically.
 
-Alpine version is pinned by its multi-platform manifest digest. Dependabot checks
-that digest weekly; `apk upgrade` and the scheduled builds update packages in
-between. The Mailrise source stays at a fixed revision until deliberately
-updated, while Dependabot tracks the Apprise version range.
+Dependabot checks the Alpine manifest digest and GitHub Actions weekly.
+Scheduled builds pick up Alpine package updates through `apk upgrade`.
+Python package updates go through a separate weekly pull request when
+the wheel hashes or versions change.
 
-Python dependencies declared only by upstream Mailrise are not in a local
-lockfile. Each fresh build resolves them again and the resulting image is
-scanned for vulnerabilities. The Mailrise archive has a verified SHA-256
-checksum, but Python packages are not installed with `pip --require-hashes`:
-the full transitive dependency set is not maintained here as a hash-locked
-file. This allows fresh dependency updates but means builds are not
-byte-for-byte reproducible.
+The build checks the Mailrise archive checksum and installs only wheels
+from [the runtime lock](requirements.lock) and [the build lock](requirements-build.lock)
+with pip hash checking. It builds patched Mailrise in a separate environment
+and installs its wheel without fetching dependencies. CI checks the final
+Python package list on both architectures.
+
+Alpine packages, including Python and the builder's pip, can change between
+builds. Build timestamps and generated files can also differ. Use the image
+digest when you need the exact same image. See [Contributing](CONTRIBUTING.md#python-updates)
+for lock regeneration, urgent fixes and Mailrise source review.
 
 ## Image security and verification
 

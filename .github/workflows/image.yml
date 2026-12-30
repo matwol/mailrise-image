@@ -50,6 +50,11 @@ jobs:
         run: |
           docker build --pull --no-cache --build-arg "VCS_REF=${GITHUB_SHA}" --tag "$LOCAL_IMAGE" .
           test "$(docker image inspect "$LOCAL_IMAGE" --format '{{.Os}}/{{.Architecture}}')" = "linux/$ARCH"
+      - name: Check that pip rejects corrupted hashes
+        if: matrix.arch == 'amd64'
+        run: tests/reject-bad-hash.sh
+      - name: Compare installed packages with the runtime lock
+        run: docker run --rm -i --network none --entrypoint python "$LOCAL_IMAGE" -c "$(cat tests/check_packages.py)" < requirements.lock
       - name: Test SMTP TLS, authentication and notification routing
         run: python3 tests/smoke.py "$LOCAL_IMAGE"
       - name: Scan image for high and critical vulnerabilities
