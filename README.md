@@ -27,9 +27,11 @@ other refs cannot publish or access GHCR write credentials. Both architectures
 must pass validation. The publishing job checks the image archive checksums and
 publishes those images without rebuilding them.
 
-Each publish updates `stable` and creates a
-`sha-<commit>-<run>-<attempt>` tag. The workflow does not protect tags from
-being overwritten; use the multi-platform digest for an immutable reference.
+Each publish creates a `sha-<commit>-<run>-<attempt>` tag. After attestation,
+the workflow checks the current `main` SHA before moving `stable`. It skips
+promotion for a stale revision and fails if the lookup fails. A push can still
+land between the check and the registry update. Use the multi-platform digest
+for an immutable reference.
 Docker and Podman select the matching architecture automatically.
 
 Alpine version is pinned by its multi-platform manifest digest. Dependabot checks
@@ -48,25 +50,18 @@ byte-for-byte reproducible.
 ## Image security and verification
 
 Trivy fails validation on high or critical image vulnerabilities and container
-configuration findings, except for the time-limited, package-specific image
-vulnerability exceptions in [`.trivyignore.yaml`](./.trivyignore.yaml). An
-unfiltered image scan is also reported in the validation job logs. Dependency
-Review blocks changes that introduce known vulnerabilities of moderate severity
-or higher. Zizmor checks pull requests and default-branch runs, failing on
-findings with medium-or-higher severity and confidence. OpenSSF Scorecard runs
-on default-branch pushes and weekly.
+configuration findings. No package exceptions are active. Scanner errors also
+block publication. Dependency Review blocks changes that introduce known
+vulnerabilities of moderate severity or higher. Zizmor checks pull requests
+and default-branch runs, failing on findings with medium-or-higher severity
+and confidence. OpenSSF Scorecard runs on default-branch pushes and weekly.
 
-The ARM64 BusyBox and SQLite exceptions expire at 00:00 UTC on December 26,
-2026. On December 19, 2026, the published ARM64 image contained the same
-affected package versions. The reported BusyBox issue involves FTP download
-resumption; the SQLite issue involves the command-line `.recover` operation.
-Applicability to a deployment has not been ruled out. The maintainer must
-reassess the risk by expiry and remove the exceptions when Alpine publishes
-fixes.
-
-Trivy and Scorecard upload SARIF to GitHub code scanning where available. On
-trusted runs, a separate job rescans each validated image and the configuration
-for SARIF upload. Only that job has code-scanning write permission.
+On trusted `main` runs, validation saves Trivy SARIF reports for one day,
+including reports with blocking findings. A separate job uploads the reports
+to GitHub code scanning without rebuilding or rescanning the images. Only
+that job in the image workflow can write security events. Pull requests
+show blocking findings in the validation logs. Scorecard also uploads SARIF
+where available.
 
 The publication job creates a GitHub provenance attestation for the
 multi-platform digest and a CycloneDX SBOM attestation for each platform digest.

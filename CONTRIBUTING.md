@@ -47,8 +47,9 @@ created, and inspect the pull request for other merge requirements. If a
 required check was renamed, restore its stable name or update the GitHub
 ruleset to require the replacement checks; do not remove validation coverage.
 
-Run the diagnostic's tests with:
+Run the diagnostic and image workflow tests with Python 3, PyYAML and Bash.
+The promotion tests use local substitutes for GitHub CLI and Docker.
 
 ```sh
-python3 -m unittest discover -s tests -p 'test_required_checks.py'
+python3 -m unittest discover -s tests
 ```

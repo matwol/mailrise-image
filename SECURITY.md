@@ -25,10 +25,12 @@ and disclosure with the reporter. No fixed response time or support guarantee
 is promised.
 
 The image is rebuilt weekly to pick up current Alpine package and Python
-dependency releases. CI fails on high or critical Trivy image findings except
-for the time-limited, package-specific exceptions in
-[`.trivyignore.yaml`](./.trivyignore.yaml). The validation job also reports
-unfiltered image findings.
+dependency releases. High or critical Trivy image or configuration findings
+and scan errors block publication. There are no active exceptions. For any
+future exception, document the affected package versions, risk and expiry
+in the review and set a reminder to reassess before expiry.
+
 The Alpine base digest, Mailrise source commit and dependency constraints are
-updated separately through review. A new `stable` image is published after the
-validation workflow succeeds on `main`.
+updated separately through review. After validation and attestation, the
+workflow promotes the image to `stable` only if the GitHub API still reports
+the build commit as the tip of `main`.
