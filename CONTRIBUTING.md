@@ -16,12 +16,15 @@ For code or workflow changes:
    ```sh
    docker build --pull --no-cache -t mailrise:test .
    python3 tests/smoke.py mailrise:test
+   python3 tests/compose.py mailrise:test
    trivy image --severity HIGH,CRITICAL --exit-code 1 mailrise:test
    ```
 
    Run these checks on both architectures when possible; CI validates each on a
    native runner. Podman can be used by substituting `podman` for `docker` and
-   setting `CONTAINER_ENGINE=podman` for the smoke test. The tests require OpenSSL.
+   setting `CONTAINER_ENGINE=podman` for both Python tests. Install OpenSSL
+   and Docker Compose or a Podman Compose provider. The [deployment test](examples/README.md#test-without-discord)
+   uses temporary credentials and a local HTTP receiver.
 5. Explain any security finding that must be accepted temporarily; do not add
    broad scanner exceptions or automatic dependency merging.
 

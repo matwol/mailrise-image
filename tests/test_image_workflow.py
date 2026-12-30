@@ -31,6 +31,17 @@ class ImageWorkflowTests(unittest.TestCase):
         self.assertEqual(upload["if"], "!cancelled() && " + TRUSTED)
         self.assertEqual(upload["permissions"], {"contents": "read", "security-events": "write"})
 
+    def test_compose_checks_local_image_on_both_architectures(self):
+        steps = self.jobs["validate"]["steps"]
+        compose, = [s for s in steps if "tests/compose.py" in s.get("run", "")]
+        self.assertEqual(compose["run"], 'python3 tests/compose.py "$LOCAL_IMAGE"')
+        self.assertNotIn("if", compose)
+        self.assertFalse(compose.get("continue-on-error"))
+        build = next(s for s in steps if "docker build " in s.get("run", ""))
+        save = next(s for s in steps if "docker save " in s.get("run", ""))
+        self.assertLess(steps.index(build), steps.index(compose))
+        self.assertLess(steps.index(compose), steps.index(save))
+
     def test_scan_failures_block_publication_but_keep_reports(self):
         validate = self.jobs["validate"]
         self.assertFalse(validate.get("continue-on-error"))

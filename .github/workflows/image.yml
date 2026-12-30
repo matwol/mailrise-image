@@ -57,6 +57,8 @@ jobs:
         run: docker run --rm -i --network none --entrypoint python "$LOCAL_IMAGE" -c "$(cat tests/check_packages.py)" < requirements.lock
       - name: Test SMTP TLS, authentication and notification routing
         run: python3 tests/smoke.py "$LOCAL_IMAGE"
+      - name: Test the deployment example with Docker Compose
+        run: python3 tests/compose.py "$LOCAL_IMAGE"
       - name: Scan image for high and critical vulnerabilities
         id: image-scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
