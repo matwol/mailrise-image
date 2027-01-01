@@ -91,7 +91,6 @@ class ImageWorkflowTests(unittest.TestCase):
 
     def test_stable_promotion(self):
         script = self.jobs["publish"]["steps"][-1]["run"]
-        current = "a" * 40
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             # No real tools or credentials in the subprocess environment.
@@ -105,20 +104,22 @@ exit "$API_STATUS"
                 tool = root / name
                 tool.write_text("#!/bin/bash\n" + body + "\n")
                 tool.chmod(0o700)
-            for head, status, expected in [
-                (current, 0, "promote"), ("b" * 40, 0, "skip"),
-                (current, 1, "fail"), ("", 0, "fail"), ("null", 0, "fail"),
-            ]:
-                with self.subTest(head=head, status=status):
-                    run = subprocess.run(
-                        ["/bin/bash", "-ec", script], capture_output=True, text=True,
-                        env={
-                            "PATH": directory, "GITHUB_REPOSITORY": "test/repo",
-                            "GITHUB_SHA": current, "GITHUB_STEP_SUMMARY": str(root / "summary"),
-                            "HEAD_SHA": head, "API_STATUS": str(status),
-                            "IMAGE": "test", "INDEX_DIGEST": "digest",
-                        },
-                    )
-                    self.assertEqual(run.returncode == 0, expected != "fail", run.stderr)
-                    command = "buildx imagetools create --tag test:stable test@digest\n"
-                    self.assertEqual(run.stdout, command if expected == "promote" else "")
+            for current in ("a" * 40, "a" * 64):
+                for head, status, expected in [
+                    (current, 0, "promote"), ("b" * len(current), 0, "skip"),
+                    (current, 1, "fail"), ("", 0, "fail"), ("null", 0, "fail"),
+                    ("b" * (len(current) + 1), 0, "fail"),
+                ]:
+                    with self.subTest(current=current, head=head, status=status):
+                        run = subprocess.run(
+                            ["/bin/bash", "-ec", script], capture_output=True, text=True,
+                            env={
+                                "PATH": directory, "GITHUB_REPOSITORY": "test/repo",
+                                "GITHUB_SHA": current, "GITHUB_STEP_SUMMARY": str(root / "summary"),
+                                "HEAD_SHA": head, "API_STATUS": str(status),
+                                "IMAGE": "test", "INDEX_DIGEST": "digest",
+                            },
+                        )
+                        self.assertEqual(run.returncode == 0, expected != "fail", run.stderr)
+                        command = "buildx imagetools create --tag test:stable test@digest\n"
+                        self.assertEqual(run.stdout, command if expected == "promote" else "")
