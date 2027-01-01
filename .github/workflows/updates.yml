@@ -1,0 +1,56 @@
+name: Python updates and Mailrise review
+
+on:
+  schedule:
+    - cron: '37 1 * * 0'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: python-updates
+
+jobs:
+  upstream:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/check-upstream
+
+  locks:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/update-locks
+      - name: Propose changed locks for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -- requirements.lock requirements-build.lock
+          if git diff --cached --quiet; then exit 0; fi
+          existing=$(gh pr list --base main --state open \
+            --json headRefName --jq '.[] | select(.headRefName | startswith("automation/python-"))')
+          if [ -n "$existing" ]; then
+            echo "A dependency update is already under review."
+            exit 0
+          fi
+          branch="automation/python-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Refresh Alpine Python wheels'
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --base main --head "$branch" --title 'Refresh Alpine Python wheels' \
+            --body 'Review the versions and wheel hashes. Approve workflow runs and require both native validations before merging.'

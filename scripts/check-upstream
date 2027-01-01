@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""Report changes for review without modifying the source pin."""
+
+import json
+from pathlib import Path
+from urllib.request import urlopen
+
+
+def fetch(url):
+    with urlopen(url, timeout=30) as response:
+        return json.load(response)
+
+
+repo = "https://api.github.com/repos/YoRyan/mailrise"
+main = fetch(f"{repo}/commits/main")["sha"]
+tag = fetch(f"{repo}/tags?per_page=1")[0]
+release = fetch("https://pypi.org/pypi/mailrise/json")["info"]["version"]
+current = f"main {main}\ntag {tag['name']} {tag['commit']['sha']}\nPyPI {release}\n"
+baseline = Path(__file__).resolve().parents[1] / ".github/mailrise-upstream.txt"
+if current != baseline.read_text():
+    raise SystemExit(f"Review upstream changes per CONTRIBUTING.md. Observed values {current!r}")

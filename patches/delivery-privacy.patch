@@ -1,0 +1,219 @@
+--- a/src/mailrise/config.py
++++ b/src/mailrise/config.py
+@@ -43,8 +43,7 @@
+             return os.environ[env]
+         if default:
+             loader.logger.warning(
+-                'Environment variable %s not defined, using default value: %s',
+-                env, default)
++                'Environment variable %s not defined, using default value', env)
+             return default
+         loader.logger.critical(
+             'Environment variable %s not defined and no default value provided', env)
+@@ -122,7 +121,7 @@
+     try:
+         tls_mode = TLSMode[yml_tls_mode]
+     except KeyError as exc:
+-        logger.critical('Invalid TLS operating mode: %s', yml_tls_mode)
++        logger.critical('Invalid TLS operating mode')
+         raise SystemExit(1) from exc
+     tls_certfile = yml_tls.get('certfile', None)
+     tls_keyfile = yml_tls.get('keyfile', None)
+@@ -173,7 +172,7 @@
+     try:
+         spec.loader.exec_module(module)
+     except Exception as exc:  # pylint: disable=broad-except
+-        logger.critical('Exception when importing code from: %s', file_path, exc_info=True)
++        logger.critical('Exception when importing code from: %s', file_path)
+         raise SystemExit(1) from exc
+ 
+     return typ.cast(MailriseImportedCode, module)
+--- a/src/mailrise/simple_router.py
++++ b/src/mailrise/simple_router.py
+@@ -108,6 +108,13 @@
+         super().__init__()
+         self.senders = senders
+ 
++    def accepts_recipient(self, address: str) -> bool:
++        try:
++            recipient = _parsercpt(address)
++        except ValueError:
++            return False
++        return self.get_sender(recipient.key) is not None
++
+     async def email_to_apprise(
+         self, logger: Logger, email: EmailMessage, auth_data: typ.Any, **kwargs) \
+             -> typ.AsyncGenerator[AppriseNotification, None]:
+@@ -115,11 +122,11 @@
+             try:
+                 rcpt = _parsercpt(addr)
+             except ValueError:
+-                logger.error('Not a valid Mailrise address: %s', addr)
++                logger.error('Not a valid Mailrise address')
+                 continue
+             sender = self.get_sender(rcpt.key)
+             if sender is None:
+-                logger.error('Recipient is not configured: %s', addr)
++                logger.error('Recipient is not configured')
+                 continue
+ 
+             mapping = {
+@@ -167,9 +174,7 @@
+ 
+ def _parse_simple_key(logger: Logger, key: str) -> _Key:
+     def fatal():
+-        logger.critical(
+-            "Invalid config key '%s'; should be a string or an email address "
+-            'without periods in the username', key)
++        logger.critical('Invalid recipient configuration key')
+         raise SystemExit(1)
+     if '@' in key:
+         user, domain = _parseaddrparts(key)
+@@ -184,7 +189,7 @@
+ 
+ def _load_simple_sender(logger: Logger, key: str, config: dict[str, typ.Any]) -> _SimpleSender:
+     if not isinstance(config, dict):
+-        logger.critical("YAML config node '%s' is not a mapping", key)
++        logger.critical("YAML config node is not a mapping")
+         raise SystemExit(1)
+ 
+     # Extract Mailrise-specific values.
+@@ -197,7 +202,7 @@
+                                           apprise.NotifyFormat.TEXT,
+                                           apprise.NotifyFormat.HTML,
+                                           apprise.NotifyFormat.MARKDOWN)):
+-        logger.critical('Invalid Apprise notification format: %s', body_format)
++        logger.critical('Invalid Apprise notification format')
+         raise SystemExit(1)
+ 
+     return _SimpleSender(
+--- a/src/mailrise/skeleton.py
++++ b/src/mailrise/skeleton.py
+@@ -104,7 +104,16 @@
+     pargs = parse_args(args)
+     setup_logging(pargs.loglevel)
+ 
+-    config = load_config(_logger, pargs.config)
++    # SMTP and notification libraries can log addresses and webhook URLs.
++    if pargs.loglevel != logging.DEBUG:
++        for handler in logging.getLogger().handlers:
++            handler.addFilter(logging.Filter('mailrise'))
++
++    try:
++        config = load_config(_logger, pargs.config)
++    except Exception as exc:
++        _logger.critical('Configuration error: %s', type(exc).__name__)
++        raise SystemExit(1) from None
+ 
+     tls: typ.Optional[ssl.SSLContext] = None
+     tls_mode = config.tls_mode
+--- a/src/mailrise/smtp.py
++++ b/src/mailrise/smtp.py
+@@ -19,6 +19,7 @@
+ from apprise.common import ContentLocation
+ 
+ from mailrise.config import MailriseConfig
++from mailrise.simple_router import SimpleRouter
+ import mailrise.router as r
+ 
+ 
+@@ -55,27 +56,33 @@
+     async def handle_RCPT(self, server: SMTP, session: Session, envelope: Envelope,
+                           address: str, rcpt_options: list[str]) -> str:
+         """Called during RCPT TO."""
+-        self.config.logger.info('Added recipient: %s', address)
++        router = self.config.router
++        # Custom routers (including subclasses) may need the message body.
++        if type(router) is SimpleRouter and not router.accepts_recipient(address):
++            return '550 unknown recipient'
+         envelope.rcpt_tos.append(address)
+         return '250 OK'
+ 
++    async def handle_exception(self, error: Exception) -> str:
++        self.config.logger.error('SMTP error: %s', type(error).__name__)
++        return '451 internal SMTP error'
++
+     # pylint: disable=invalid-name,unused-argument
+     async def handle_DATA(self, server: SMTP, session: Session, envelope: Envelope) \
+             -> str:
+         """Called during DATA after the entire message ('SMTP content' as described
+         in RFC 5321) has been received."""
+         assert isinstance(envelope.content, bytes)
+-        parser = BytesParser(policy=email.policy.default) # type: ignore
+-        message = parser.parsebytes(envelope.content)
+-        assert isinstance(message, StdlibEmailMessage)
++        summary = f'recipients={len(envelope.rcpt_tos)} bytes={len(envelope.content)}'
++        self.config.logger.info('Received email: %s', summary)
+         try:
++            message = BytesParser(policy=email.policy.default).parsebytes(envelope.content)
++            assert isinstance(message, StdlibEmailMessage)
++            if any(part.defects for part in message.walk()):
++                return '554 malformed message'
+             notification = _parsemessage(message, envelope)
+-        except UnreadableMultipart as mpe:
+-            subparts = \
+-                ' '.join(part.get_content_type() for part in mpe.message.iter_parts())
+-            self.config.logger.error('Failed to parse %s message: [ %s ]',
+-                                     mpe.message.get_content_type(), subparts)
+-        self.config.logger.info('Accepted email: %s', _logmessage(notification))
++        except (UnreadableMultipart, LookupError, ValueError, TypeError):
++            return '554 malformed message'
+ 
+         try:
+             to_send = [data async for data in self.config.router.email_to_apprise(
+@@ -84,20 +91,18 @@
+                            auth_data=session.auth_data
+                        )]
+         except Exception as exc:  # pylint: disable=broad-except
+-            return f'450 router had internal exception: {exc}'
++            self.config.logger.error('Routing failed: %s %s', type(exc).__name__, summary)
++            return '450 routing failed'
+ 
+         results = await asyncio.gather(
+             *(_apprise_notify(self.config, data) for data in to_send),
+             return_exceptions=True
+         )
+-        for result in results:
+-            if isinstance(result, BaseException) and not isinstance(result, AppriseNotifyFailure):
+-                self.config.logger.error(
+-                    'Unexpected notification error',
+-                    exc_info=(type(result), result, result.__traceback__)
+-                )
+-        if any(isinstance(result, BaseException) for result in results):
+-            self.config.logger.warning('Notification failed: %s', _logmessage(notification))
++        failures = [type(result).__name__ for result in results
++                    if isinstance(result, BaseException)]
++        if failures:
++            self.config.logger.warning('Notification failed: %s %s',
++                                       ', '.join(sorted(set(failures))), summary)
+             return '450 failed to send notification'
+ 
+         return '250 OK'
+@@ -163,18 +168,6 @@
+     return r.EmailAttachment(data=part.get_content(), filename=part.get_filename(''))
+ 
+ 
+-def _logmessage(msg: r.EmailMessage) -> str:
+-    """Abbreviate an email into one line suitable for a log message."""
+-    addresses = f'{msg.from_} ➤ {", ".join(msg.to)}'
+-    subject = msg.subject
+-    body_abridged = (msg.body.strip().split('\n')[0])[:20]
+-    body = f'{body_abridged} ({len(msg.body) / 1024:.1f}K)'
+-    attachments = ', '.join(f'{a.filename} ({len(a.data) / 1024:.1f}K)' for a in msg.attachments)
+-
+-    attachments_field = f' attach: [ {attachments} ]' if attachments else ''
+-    return f'address: [ {addresses} ] subject: [ {subject} ] body: [ {body} ]{attachments_field}'
+-
+-
+ async def _apprise_notify(config: MailriseConfig, data: r.AppriseNotification):
+     ap_config = apprise.AppriseConfig(asset=data.asset or r.DEFAULT_ASSET)
+     ap_config.add_config(data.config, format=data.config_format)
+@@ -233,7 +226,7 @@
+                 os.remove(tfile.name)
+             except (FileNotFoundError, OSError):
+                 self._mrconfig.logger.info(
+-                    'Failed to delete attachment file: %s', tfile.name)
++                    'Failed to delete attachment file')
+             self._mrfile = None
+         super().invalidate()
+ 

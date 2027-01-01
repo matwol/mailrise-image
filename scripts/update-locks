@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+engine=${CONTAINER_ENGINE:-docker}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+"$engine" build --pull --no-cache --target tools -t mailrise:lock-tools . >&2
+for name in requirements requirements-build; do
+    "$engine" run --rm -i -v "$PWD/$name.txt:/input.txt:ro" mailrise:lock-tools \
+        python3 - /input.txt "$@" < scripts/lock.py > "$tmp/$name.lock"
+done
+cp "$tmp"/*.lock .
