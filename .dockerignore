@@ -1,5 +1,7 @@
 **
 !Dockerfile
 !requirements.txt
+!requirements.lock
+!requirements-build.lock
 !patches/
 !patches/*.patch

@@ -1,0 +1,4 @@
+# Mailrise pyproject.toml [build-system]
+setuptools>=46.1.0
+setuptools_scm[toml]>=5
+wheel
